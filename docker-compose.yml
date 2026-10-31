@@ -1,0 +1,21 @@
+# LocalStack stands in for a real AWS account: same APIs, no credentials, no
+# bill. Everything below runs offline on a laptop.
+services:
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: iac-guardrails-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,iam,ec2,sts
+      DEBUG: "0"
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      # Runs once the container is ready: creates the remote state bucket.
+      - ./bootstrap:/etc/localstack/init/ready.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s

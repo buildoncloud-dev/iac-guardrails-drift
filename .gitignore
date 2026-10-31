@@ -1,0 +1,21 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.driftctl.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+
+# driftctl-lite build output and generated reports
+bin/
+reports/
+
+# local configuration
+.env
+.env.local
+
+.DS_Store
+Thumbs.db

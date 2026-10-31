@@ -1,0 +1,80 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.16.2",
+  "resource_changes": [
+    {
+      "address": "module.artifacts.aws_s3_bucket_public_access_block.this",
+      "module_address": "module.artifacts",
+      "mode": "managed",
+      "type": "aws_s3_bucket_public_access_block",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "bucket": "guardrails-dev-artifacts",
+          "block_public_acls": false,
+          "block_public_policy": false,
+          "ignore_public_acls": false,
+          "restrict_public_buckets": false
+        },
+        "after": {
+          "bucket": "guardrails-dev-artifacts",
+          "block_public_acls": true,
+          "block_public_policy": true,
+          "ignore_public_acls": true,
+          "restrict_public_buckets": true
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.artifacts.aws_s3_bucket_versioning.this",
+      "module_address": "module.artifacts",
+      "mode": "managed",
+      "type": "aws_s3_bucket_versioning",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "bucket": "guardrails-dev-artifacts",
+          "versioning_configuration": [{ "status": "Suspended" }]
+        },
+        "after": {
+          "bucket": "guardrails-dev-artifacts",
+          "versioning_configuration": [{ "status": "Enabled" }]
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.artifacts.aws_s3_bucket.this",
+      "module_address": "module.artifacts",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "bucket": "guardrails-dev-artifacts",
+          "tags": { "Project": "platform", "Environment": "dev" },
+          "tags_all": { "Project": "platform", "Environment": "dev" }
+        },
+        "after": {
+          "bucket": "guardrails-dev-artifacts",
+          "tags": { "Project": "website", "Environment": "dev" },
+          "tags_all": { "Project": "website", "Environment": "dev" }
+        },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ]
+}

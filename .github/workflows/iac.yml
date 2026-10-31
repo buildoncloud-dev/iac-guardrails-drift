@@ -1,0 +1,218 @@
+name: iac
+
+# Pull requests get a plan preview comment; main gets the same plus a full drift
+# scan against a freshly applied LocalStack; the nightly run is the drift alarm.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  TF_VERSION: 1.16.2
+  TFLINT_VERSION: v0.53.0
+  CONFTEST_VERSION: 0.55.0
+  CHECKOV_VERSION: 3.2.334
+  # LocalStack accepts any credentials.
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: us-east-1
+
+jobs:
+  static:
+    name: fmt / validate / tflint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -recursive -check -diff
+
+      - name: terraform validate
+        run: |
+          set -euo pipefail
+          for dir in modules/* live/*; do
+            echo "== validate $dir"
+            terraform -chdir="$dir" init -backend=false -input=false -no-color >/dev/null
+            terraform -chdir="$dir" validate -no-color
+          done
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: tflint
+        run: tflint --init && tflint --recursive --format compact
+
+      - name: module pin check
+        run: bash scripts/check-module-pins.sh
+
+  unit:
+    name: terraform test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: driftctl/go.mod
+
+      - name: terraform test per module
+        run: |
+          set -euo pipefail
+          for module in modules/*; do
+            echo "== test $module"
+            terraform -chdir="$module" init -backend=false -input=false -no-color >/dev/null
+            terraform -chdir="$module" test -no-color
+          done
+
+      - name: go vet and unit tests
+        run: |
+          cd driftctl
+          go vet ./...
+          go test ./...
+
+  policy:
+    name: checkov + conftest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install policy engines
+        run: |
+          set -euo pipefail
+          pip install "checkov==${CHECKOV_VERSION}"
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin conftest
+
+      - name: start LocalStack and bootstrap state
+        run: |
+          make up
+          make bootstrap
+
+      - name: plan every environment and run both policy engines
+        run: make policy
+
+      - name: upload plans
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plans
+          path: reports/plan-*.json
+          retention-days: 7
+
+  preview:
+    name: plan preview (${{ matrix.env }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, stage, prod]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: driftctl/go.mod
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: start LocalStack and bootstrap state
+        run: |
+          make up
+          make bootstrap
+          make init
+
+      - name: plan preview
+        id: preview
+        continue-on-error: true
+        run: |
+          make cli
+          ./bin/driftctl-lite scan \
+            --envs "${{ matrix.env }}" \
+            --mode plan \
+            --out "reports/plan-${{ matrix.env }}.md"
+
+      - name: comment the summary on the PR
+        if: always()
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: plan-${{ matrix.env }}
+          path: reports/plan-${{ matrix.env }}.md
+
+      - name: gate
+        if: steps.preview.outcome == 'failure'
+        run: |
+          echo "::error::plan preview for ${{ matrix.env }} breached the policy gate"
+          exit 1
+
+  drift:
+    name: drift scan (apply + scan)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: driftctl/go.mod
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: start LocalStack, bootstrap, apply
+        run: |
+          make up
+          make bootstrap
+          make init
+          make apply
+
+      - name: drift scan
+        id: scan
+        run: |
+          make cli
+          ./bin/driftctl-lite scan --envs dev,stage,prod --out reports/drift.md
+
+      - name: job summary
+        if: always()
+        run: cat reports/drift.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-report
+          path: reports/drift.md
+          retention-days: 30

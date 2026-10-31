@@ -1,0 +1,26 @@
+# Checkov configuration.
+#
+# Checkov covers the static, resource-shaped checks (public bucket flags,
+# encryption defaults, IAM wildcards). The cross-cutting rules — mandatory tags,
+# "plan would leave this behind" semantics — live in OPA, which reads the plan.
+framework:
+  - terraform
+
+directory:
+  - .
+
+quiet: true
+compact: true
+soft-fail: false
+evaluate-variables: true
+download-external-modules: false
+
+# Every skip is a decision, not an accident. Keep the reason next to the id.
+skip-check:
+  # No log bucket in a LocalStack POC; access logging is in the backlog.
+  - CKV_AWS_18
+  # Cross-region replication needs two regions; LocalStack runs one.
+  - CKV_AWS_144
+  # SSE-S3 (AES256) is the module default; CMKs are opt-in per bucket and
+  # would require a key per environment.
+  - CKV_AWS_145
