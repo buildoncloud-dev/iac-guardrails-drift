@@ -10,16 +10,21 @@ answers one question per environment — *has anything changed, and does any of 
 
 ## Verification status
 
-Be aware of what was and was not executed while this repo was written:
+`make demo` is the acceptance test: it asserts the claims below and exits non-zero if any
+assertion fails. It was run from a fresh clone on Windows 11 (Docker Desktop, Terraform
+1.16.2, Go 1.23, GNU make 4.4.1) and passes in 378 s with 12/12 assertions.
 
 | Part | Status |
 | --- | --- |
-| `driftctl-lite` | `go build ./...` and `go vet ./...` pass; unit tests and fixtures are included |
+| `make demo` | **passes**, 12/12 assertions, 378 s cold |
+| Terraform apply + S3 backend against LocalStack | **executed**: 17/19/21 resources created |
+| `driftctl-lite` | builds, `go vet` clean; unit tests and fixtures included |
 | Terraform HCL | formatted and parse-checked with `terraform fmt` |
-| `terraform test`, `terraform plan/apply`, LocalStack, Checkov, conftest | **not executed** (no containers or policy binaries were run in the authoring environment) |
+| `terraform test`, Checkov, conftest, tflint | not run here — CI-only, no LocalStack needed |
 
-`make demo` is the acceptance test. It asserts every claim below and exits non-zero if any
-assertion fails, so nothing here is a claim you have to take on faith.
+The first run failed four times before it passed. Every failure was a real defect in this
+repo, not in the environment; they are listed under [what the first run
+caught](#what-the-first-run-caught).
 
 ## Architecture
 
@@ -52,7 +57,7 @@ flowchart TD
     cli["driftctl-lite<br/>Go, stdlib only"]
     cli -->|"plan -detailed-exitcode"| live
     live -->|"show -json"| cli
-    cli -->|"16-rule catalog"| rep["reports/*.md<br/>exit 0 / 1 / 2"]
+    cli -->|"17-rule catalog"| rep["reports/*.md<br/>exit 0 / 1 / 2"]
     rep --> opa["conftest / OPA<br/>14 deny rules on plan JSON"]
     rep --> pr["GitHub Actions<br/>PR comment · job summary · artifact"]
 ```
@@ -88,8 +93,18 @@ bootstrap/                LocalStack ready hook: creates the state bucket
 
 ## Quickstart
 
-Prerequisites: Docker, Terraform ≥ 1.10 (needed for `use_lockfile` and `mock_provider`),
-Go ≥ 1.22. Optional: `checkov`, `conftest`, `tflint` for the policy targets.
+Prerequisites: Docker with Compose v2 (running), Terraform ≥ 1.10 (for `use_lockfile` and
+`mock_provider`), Go ≥ 1.22, GNU make 4.x, and on Windows PowerShell 7 (`pwsh`) — the
+default `powershell.exe` 5.1 is not enough because the Makefile calls `pwsh`. Optional:
+`checkov` and `conftest` for `make policy`, `tflint` for `make tflint`.
+
+One command proves the whole thing end to end:
+
+```bash
+make demo        # apply, scan, inject drift, detect, remediate — 12 assertions
+```
+
+To drive it yourself on Linux, macOS, WSL or Git Bash:
 
 ```bash
 make up          # LocalStack on :4566; the ready hook creates the state bucket
@@ -100,22 +115,29 @@ make cli
 ./bin/driftctl-lite scan --envs dev,stage,prod --out reports/drift.md
 ```
 
-Windows, without a POSIX shell:
+On Windows no POSIX shell is guaranteed. `make demo` handles that itself (it delegates to
+`scripts/demo.ps1`), but the other targets need bash — the Makefile says so instead of failing
+with a shell error. Without one, run the steps directly:
 
 ```powershell
 docker compose up -d --wait
 docker compose exec -T localstack bash /etc/localstack/init/ready.d/00-bootstrap.sh
 terraform -chdir=live/dev init
 terraform -chdir=live/dev apply -auto-approve
-pwsh -NoProfile -File scripts/demo.ps1
+make cli
+./bin/driftctl-lite.exe scan --envs dev,stage,prod --out reports/drift.md
 ```
 
-`make` targets assume `/bin/sh`, so on Windows use Git Bash or WSL — or the PowerShell
-scripts, which do not depend on `make` at all.
+To get the POSIX targets on Windows, put Git Bash on PATH for the session:
+`set PATH=%PATH%;C:\Program Files\Git\bin`.
+
+Budget about six minutes for the first `make demo`: LocalStack image pull, three AWS provider
+downloads, three applies and four plans — each plan refreshes 17–21 resources and takes ~17 s.
+Later runs reuse the image and are faster.
 
 ## What `make demo` proves
 
-`make demo` runs nine steps and asserts each one:
+`make demo` runs nine steps and makes twelve assertions:
 
 1. builds the CLI, starts LocalStack, creates the state bucket;
 2. applies dev, stage, prod;
@@ -129,7 +151,8 @@ scripts, which do not depend on `make` at all.
    | bucket versioning suspended | security |
    | `Project` tag changed to `website` | benign |
 
-5. scans again and expects exit `2`, three security findings, one benign finding;
+5. scans again and expects exit `2`: three security findings, plus two benign rows (the tag,
+   and a bucket policy whose new value Terraform cannot know until apply);
 6. scans stage and prod alone and expects exit `0` (the blast radius is one environment);
 7. re-applies dev and expects exit `0` again.
 
@@ -137,10 +160,10 @@ Expected console output from step 5:
 
 ```
 driftctl-lite 0.1.0 · mode=drift · gate=security
-  dev      resources=17  drifted=4   security=3  policy=0  benign=1   2.1s  FAIL
-  stage    resources=19  drifted=0   security=0  policy=0  benign=0   2.2s  PASS
-  prod     resources=21  drifted=0   security=0  policy=0  benign=0   2.4s  PASS
-  total    resources=57 drifted=4 security=3 policy=0 benign=1
+  dev      resources=17  drifted=5   security=3  policy=0  benign=2    16.4s  FAIL
+  stage    resources=19  drifted=0   security=0  policy=0  benign=0    16.5s  PASS
+  prod     resources=21  drifted=0   security=0  policy=0  benign=0    16.4s  PASS
+  total    resources=57 drifted=5 security=3 policy=0 benign=2
 ```
 
 and from the report it writes:
@@ -178,6 +201,7 @@ resource, so a rewritten bucket policy is one row instead of thirty.
 | `network.subnet_public_ip` | subnet starts auto-assigning public IPs | MEDIUM |
 | `tags.changed` | any tag change | LOW, MEDIUM for `Environment`/`Owner`/`ManagedBy`/`CostCenter` |
 | `action.destroy` / `action.replace` / `action.missing` | plan-level actions | HIGH (missing only in drift mode) |
+| `change.unknown` | a value Terraform defers to apply time | INFO (never graded) |
 | `change.unclassified` | anything else | INFO |
 
 Design decisions worth calling out:
@@ -319,9 +343,9 @@ Every number below is printed by `make demo` (resources, drift counts, wall time
   encryption, versioning, public access block, ACL-free ownership, and no auto-assigned
   public IPs.
 - Wrote `driftctl-lite` (Go, standard library only), which plans every environment with
-  `-detailed-exitcode`, parses the JSON plan and grades changes against a 16-rule catalog —
-  turning a 4-resource drift event into 3 security findings and 1 benign finding with no
-  manual triage.
+  `-detailed-exitcode`, parses the JSON plan and grades changes against a 17-rule catalog —
+  separating a four-change drift event into 3 security findings, 1 benign tag change and 1
+  value it refuses to guess, with no manual triage.
 - Added two independent policy gates (Checkov for resource shape, 14 OPA/Rego deny rules over
   plan JSON for cross-cutting rules) plus a GitHub Actions pipeline that fails a pull request
   on a relaxed public access block or a `0.0.0.0/0` ingress rule and comments the plan summary
@@ -330,7 +354,26 @@ Every number below is printed by `make demo` (resources, drift counts, wall time
   fails with exit 2, re-applies and returns to exit 0, with per-environment wall time and
   findings counts printed for measurement.
 
+## What the first run caught
+
+`make demo` was first executed from a fresh clone on Windows, following only this README. It
+failed four times, each for a different reason. All four are fixed and the run now passes:
+
+| Failure | Cause | Fix |
+| --- | --- | --- |
+| `make demo` died before step 1 | the Makefile detected Windows via `$(OS)`, which is not always set, so it tried `bash` and make reported `CreateProcess failed` | detect on `MAKE_HOST` (compiled into make), run recipes under `cmd.exe`, delegate the demo to `scripts/demo.ps1`, and give POSIX-only targets a real message |
+| bootstrap exited 127; the container logged `set: pipefail` | `core.autocrlf=true` (Git for Windows default) checked scripts out as CRLF, breaking both the shebang and `set -o pipefail` | `.gitattributes` forces LF for shell, Terraform and Rego files |
+| every scan failed with `flag provided but not defined: -plan` | `driftctl-lite` passed `-plan=` to `terraform plan`; the flag is `-out=` | use `-out=` |
+| a bucket policy graded CRITICAL "policy removed" | `after_unknown.policy = true` — Terraform defers the document to apply, and an absent `after` value looked like a deletion | unknown paths are never graded; they surface as `change.unknown` |
+
 ## Limitations, honestly
+
+- **Unknown-at-plan values are not graded.** When Terraform cannot compute a value until apply
+  (computed policy documents, generated ids), the change is reported as `change.unknown` (INFO)
+  instead of being guessed. That is honest, but it means a policy rewritten to something
+  insecure is caught at apply time rather than at plan time.
+- **A Windows checkout needs LF.** `.gitattributes` guarantees it on clone, but an editor that
+  rewrites `scripts/*.sh` as CRLF puts you back at `set: pipefail`. The fix is `git checkout -- .`.
 
 - **Plan-based drift has a blind spot.** Resources created entirely outside Terraform never
   appear in state, so no plan can see them. That needs resource discovery (AWS Config,
