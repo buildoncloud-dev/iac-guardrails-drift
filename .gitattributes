@@ -1,0 +1,16 @@
+# Line endings.
+#
+# Git for Windows ships with core.autocrlf=true, which rewrites text files to
+# CRLF on checkout. A shell script with CRLF fails in confusing ways: the
+# shebang becomes "#!/usr/bin/env bash\r" (the container reports exit 127) and
+# "set -euo pipefail\r" is rejected by dash as an invalid option. Every file
+# below is read by a shell, a container or Terraform, so it is forced to LF
+# regardless of the checkout platform.
+* text=auto
+
+*.sh         text eol=lf
+*.rego       text eol=lf
+*.tftest.hcl text eol=lf
+*.tf         text eol=lf
+*.yml        text eol=lf
+Makefile     text eol=lf
