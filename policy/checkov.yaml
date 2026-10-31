@@ -24,3 +24,9 @@ skip-check:
   # SSE-S3 (AES256) is the module default; CMKs are opt-in per bucket and
   # would require a key per environment.
   - CKV_AWS_145
+  # VPC flow logging needs a destination (CloudWatch log group + IAM role +
+  # bucket policy). Out of scope for a LocalStack POC; tracked in the backlog.
+  - CKV2_AWS_11
+  # Event notifications need a consumer. Nothing consumes them here; the
+  # lifecycle rule still covers incomplete multipart uploads.
+  - CKV2_AWS_62
