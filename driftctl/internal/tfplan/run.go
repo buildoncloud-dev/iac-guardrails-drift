@@ -33,7 +33,7 @@ func Run(ctx context.Context, dir, bin string) (*Plan, error) {
 		"-input=false",
 		"-lock=false",
 		"-detailed-exitcode",
-		"-plan="+planPath,
+		"-out="+planPath,
 	)
 	planCmd.Dir = abs
 	planCmd.Env = append(os.Environ(), "TF_IN_AUTOMATION=1", "TF_INPUT=0")

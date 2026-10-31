@@ -372,7 +372,14 @@ func Change(rc tfplan.ResourceChange, mode Mode) []Finding {
 	}
 
 	creating := action == "create"
+	unknown := markedPaths(rc.Change.AfterUnknown)
 	for _, path := range unionPaths(before, after) {
+		// Terraform does not know this value yet (it is computed during
+		// apply). Comparing "known" against "absent" would invent a change,
+		// so the path is left ungraded and reported separately below.
+		if marked(unknown, path) {
+			continue
+		}
 		oldV, newV := before[path], after[path]
 		if oldV == newV {
 			continue
@@ -412,6 +419,13 @@ func Change(rc tfplan.ResourceChange, mode Mode) []Finding {
 			Before: display(path, oldV, sensitive),
 			After:  display(path, newV, sensitive),
 		})
+	}
+
+	if len(order) == 0 && len(unknown) > 0 && action != "create" {
+		// The resource is touched, but only through values Terraform cannot
+		// pin down at plan time. Say so instead of dropping it silently, so
+		// the report's row count still matches the resource count.
+		push("change.unknown", Info, "planned change is not known until apply (Terraform reports the value as unknown); not graded", Diff{})
 	}
 
 	out := make([]Finding, 0, len(order))
@@ -492,16 +506,38 @@ func unionPaths(a, b map[string]string) []string {
 }
 
 // sensitivePaths collects paths Terraform marked as sensitive so report output
-// never leaks secrets into a PR comment.
+// never leaks secrets into a PR comment. Terraform can mark the whole value
+// sensitive (a bare `true`) instead of a nested structure, in which case every
+// path under the resource is redacted.
 func sensitivePaths(c tfplan.Change) map[string]bool {
 	out := make(map[string]bool)
-	for _, m := range []map[string]any{c.BeforeSensitive, c.AfterSensitive} {
-		collectSensitive(m, "", out)
+	for _, v := range []any{c.BeforeSensitive, c.AfterSensitive} {
+		collectMarked(v, "", out)
 	}
 	return out
 }
 
-func collectSensitive(v any, prefix string, out map[string]bool) {
+// markedPaths collects the paths Terraform flagged as unknown.
+func markedPaths(v any) map[string]bool {
+	out := make(map[string]bool)
+	collectMarked(v, "", out)
+	return out
+}
+
+// marked reports whether path, or any of its ancestors, carries a mark.
+func marked(set map[string]bool, path string) bool {
+	if set["*"] {
+		return true
+	}
+	for k := range set {
+		if path == k || strings.HasPrefix(path, k+".") || strings.HasPrefix(path, k+"[") {
+			return true
+		}
+	}
+	return false
+}
+
+func collectMarked(v any, prefix string, out map[string]bool) {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, vv := range t {
@@ -509,20 +545,28 @@ func collectSensitive(v any, prefix string, out map[string]bool) {
 			if prefix != "" {
 				p = prefix + "." + k
 			}
-			collectSensitive(vv, p, out)
+			collectMarked(vv, p, out)
 		}
 	case []any:
 		for i, vv := range t {
-			collectSensitive(vv, fmt.Sprintf("%s[%d]", prefix, i), out)
+			collectMarked(vv, fmt.Sprintf("%s[%d]", prefix, i), out)
 		}
 	case bool:
-		if t && prefix != "" {
-			out[prefix] = true
+		if t {
+			// A bare `true` at the root means the whole value is sensitive.
+			if prefix == "" {
+				out["*"] = true
+			} else {
+				out[prefix] = true
+			}
 		}
 	}
 }
 
 func display(path, value string, sensitive map[string]bool) string {
+	if sensitive["*"] {
+		return "(sensitive)"
+	}
 	for k := range sensitive {
 		if path == k || strings.HasPrefix(path, k+".") || strings.HasPrefix(path, k+"[") {
 			return "(sensitive)"

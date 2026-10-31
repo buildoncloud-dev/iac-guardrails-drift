@@ -40,12 +40,15 @@ type ResourceChange struct {
 
 // Change carries the before/after documents for one resource.
 type Change struct {
-	Actions         []string       `json:"actions"`
-	Before          map[string]any `json:"before"`
-	After           map[string]any `json:"after"`
-	AfterUnknown    map[string]any `json:"after_unknown"`
-	BeforeSensitive map[string]any `json:"before_sensitive"`
-	AfterSensitive  map[string]any `json:"after_sensitive"`
+	Actions []string       `json:"actions"`
+	Before  map[string]any `json:"before"`
+	After   map[string]any `json:"after"`
+
+	// after_unknown/before_sensitive/after_sensitive are either a nested
+	// structure or a bare bool when the whole value is unknown/sensitive.
+	AfterUnknown    any `json:"after_unknown"`
+	BeforeSensitive any `json:"before_sensitive"`
+	AfterSensitive  any `json:"after_sensitive"`
 }
 
 // Managed reports whether the change targets a managed resource rather than a
