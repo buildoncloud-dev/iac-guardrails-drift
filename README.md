@@ -336,27 +336,6 @@ When the modules move to their own repository, the same discipline becomes
     as `aws_vpc_security_group_ingress_rule`, and every account in the organisation scanned in
     parallel with per-account concurrency limits.
 
-## Resume bullets
-
-Every number below is printed by `make demo` (resources, drift counts, wall time) or by
-`make test` — none of it is estimated.
-
-- Built a LocalStack-backed Terraform platform (3 environments, 57 managed resources) with
-  version-pinned reusable modules and guardrails that cannot be disabled from the caller:
-  encryption, versioning, public access block, ACL-free ownership, and no auto-assigned
-  public IPs.
-- Wrote `driftctl-lite` (Go, standard library only), which plans every environment with
-  `-detailed-exitcode`, parses the JSON plan and grades changes against a 17-rule catalog —
-  separating a four-change drift event into 3 security findings, 1 benign tag change and 1
-  value it refuses to guess, with no manual triage.
-- Added two independent policy gates (Checkov for resource shape, 14 OPA/Rego deny rules over
-  plan JSON for cross-cutting rules) plus a GitHub Actions pipeline that fails a pull request
-  on a relaxed public access block or a `0.0.0.0/0` ingress rule and comments the plan summary
-  on the PR.
-- Closed the detect → remediate loop as one command: `make demo` injects out-of-band drift,
-  fails with exit 2, re-applies and returns to exit 0, with per-environment wall time and
-  findings counts printed for measurement.
-
 ## What the first run caught
 
 `make demo` was first executed from a fresh clone on Windows, following only this README. It
